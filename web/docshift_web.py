@@ -1,9 +1,13 @@
-"""DocShift's browser side: one conversion, bytes in and bytes out.
+"""DocShift's browser side: conversions and signatures, bytes in and bytes out.
 
 Pyodide runs this in a Web Worker on datarail.org/docshift. It calls the same
 engines as the desktop app -- docshift.core, unchanged -- on a file system that
-exists only in the browser tab's memory. The file is never uploaded: there is
-nowhere for it to go.
+exists only in the browser tab's memory. Nothing is uploaded: there is nowhere
+for it to go.
+
+Converting is one shot, bytes in and bytes out. Signing is a conversation --
+open the PDF, look at a page, place the signature, sign -- so the file stays
+in the tab's memory between calls, under WORK/sign.
 """
 
 from __future__ import annotations
@@ -15,11 +19,17 @@ from collections.abc import Callable
 from pathlib import Path
 
 from docshift.core.convert import ConversionError, convert, describe_pages
+from docshift.core.sign import Placement, page_sizes, render_page, sign
 
 WORK = Path("/tmp/docshift")
+CONVERTING = WORK / "converting"
+SIGNING = WORK / "signing"
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _PAGE = re.compile(r"^\((\d+)/(\d+)\) Page \d+$")
+
+# The PDF the signing side currently has open.
+_open: dict[str, object] = {}
 
 
 class _Progress(logging.Handler):
@@ -57,16 +67,7 @@ class _Progress(logging.Handler):
 
 def convert_bytes(name: str, data: bytes, report: Callable[[str], None]) -> dict:
     """Convert one file held in memory. Returns what the page needs to show."""
-    if hasattr(data, "to_bytes"):
-        # A JavaScript Uint8Array, which is how the page hands the file over.
-        data = data.to_bytes()
-
-    # One conversion at a time, and nothing from the last one kept around: a tab
-    # converting its tenth file should not still be holding the other nine.
-    shutil.rmtree(WORK, ignore_errors=True)
-    (WORK / "in").mkdir(parents=True)
-    source = WORK / "in" / _file_name(name)
-    source.write_bytes(data)
+    source = _stage(CONVERTING, name, data)
 
     root = logging.getLogger()
     progress = _Progress(report)
@@ -74,7 +75,7 @@ def convert_bytes(name: str, data: bytes, report: Callable[[str], None]) -> dict
     root.addHandler(progress)
     root.setLevel(logging.INFO)
     try:
-        result = convert(source, WORK / "out")
+        result = convert(source, CONVERTING / "out")
     except ConversionError as exc:
         return {"ok": False, "message": str(exc)}
     finally:
@@ -92,6 +93,97 @@ def convert_bytes(name: str, data: bytes, report: Callable[[str], None]) -> dict
         "missing_count": len(result.skipped),
         "notes": list(result.notes),
     }
+
+
+def open_pdf(name: str, data: bytes) -> dict:
+    """Hold a PDF for signing, and report the shape of it.
+
+    Sizes come back in points, as a reader sees each page, because that is what
+    placements are measured in later.
+    """
+    source = _stage(SIGNING, name, data)
+    try:
+        sizes = page_sizes(source)
+    except ConversionError as exc:
+        _open.clear()
+        return {"ok": False, "message": str(exc)}
+
+    _open["source"] = source
+    return {
+        "ok": True,
+        "name": source.name,
+        "pages": len(sizes),
+        "sizes": [[width, height] for width, height in sizes],
+    }
+
+
+def page_png(index: int, dpi: int = 96) -> dict:
+    """One page of the open PDF, as a picture to place a signature on."""
+    source = _open.get("source")
+    if source is None:
+        return {"ok": False, "message": "No PDF is open."}
+    try:
+        return {"ok": True, "png": render_page(source, int(index), int(dpi))}
+    except ConversionError as exc:
+        return {"ok": False, "message": str(exc)}
+
+
+def sign_pdf(signature: bytes, placements: object) -> dict:
+    """Sign the open PDF wherever the page says, and hand back the result."""
+    source = _open.get("source")
+    if source is None:
+        return {"ok": False, "message": "No PDF is open."}
+
+    try:
+        result = sign(source, _bytes(signature), _placements(placements), SIGNING / "out")
+    except ConversionError as exc:
+        return {"ok": False, "message": str(exc)}
+
+    return {
+        "ok": True,
+        "name": result.output.name,
+        "data": result.output.read_bytes(),
+        "kind": "pdf",
+        "direction": result.conversion.name,
+        "pages": result.pages,
+        "missing": "",
+        "missing_count": 0,
+        "notes": list(result.notes),
+    }
+
+
+def _placements(placements: object) -> list[Placement]:
+    """The page's list of boxes, as the engine wants them."""
+    if hasattr(placements, "to_py"):
+        placements = placements.to_py()
+    return [
+        Placement(
+            page=int(item["page"]),
+            x=float(item["x"]),
+            y=float(item["y"]),
+            width=float(item["width"]),
+            height=float(item["height"]),
+        )
+        for item in placements
+    ]
+
+
+def _stage(folder: Path, name: str, data: bytes) -> Path:
+    """Put one uploaded file where the engines can read it, alone.
+
+    The folder is emptied first: a tab on its tenth file should not still be
+    holding the other nine.
+    """
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "in").mkdir(parents=True)
+    source = folder / "in" / _file_name(name)
+    source.write_bytes(_bytes(data))
+    return source
+
+
+def _bytes(data: object) -> bytes:
+    # A JavaScript Uint8Array, which is how the page hands a file over.
+    return data.to_bytes() if hasattr(data, "to_bytes") else data
 
 
 def _file_name(name: str) -> str:

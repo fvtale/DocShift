@@ -24,12 +24,23 @@ a = Analysis(
     # docshift/gui/app.py loads the icon from beside itself, so it goes in
     # the same place inside the .exe.
     datas=[(str(ICON), "docshift/gui")],
-    # The engines. core/convert.py reaches them through importlib by name, so
-    # that converting one way never loads the other way's libraries -- and a
-    # name assembled at run time is invisible to PyInstaller, which reads the
-    # code without running it. Without these two lines the .exe builds happily
-    # and then cannot convert anything at all.
-    hiddenimports=["docshift.core.pdf_to_docx", "docshift.core.docx_to_pdf"],
+    # Everything DocShift reaches for at run time rather than on the way in.
+    # PyInstaller reads the code without running it, so none of these are
+    # visible to it, and leaving one out builds a perfectly happy .exe that
+    # cannot do the thing:
+    #
+    #   core/pdf_to_docx, core/docx_to_pdf  convert.py imports the engines by
+    #     name through importlib, so converting one way never loads the other
+    #     way's libraries.
+    #   core/sign  reached the same way from the signing window and the CLI.
+    #   gui/signing  window.py imports it only when someone asks to sign, so
+    #     opening the app does not pay for a window most runs never show.
+    hiddenimports=[
+        "docshift.core.pdf_to_docx",
+        "docshift.core.docx_to_pdf",
+        "docshift.core.sign",
+        "docshift.gui.signing",
+    ],
     # pdf2docx ships a Tk interface of its own that DocShift never opens.
     # Without this, Tcl/Tk rides along in every download.
     excludes=["tkinter", "pdf2docx.gui"],

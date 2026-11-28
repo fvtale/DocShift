@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from docshift.core.convert import (
+    PDF_TO_DOCX,
     ConversionError,
     Result,
     check_input,
@@ -85,6 +86,7 @@ class MainWindow(QMainWindow):
         self._thread: ConversionThread | None = None
         self._outcome: Result | str | None = None
         self._close_when_done = False
+        self._signing = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -141,11 +143,14 @@ class MainWindow(QMainWindow):
         bottom = QHBoxLayout()
         self.status = QLabel("Ready.")
         self.status.setObjectName("Status")
+        self.sign_btn = QPushButton("Sign a PDF...")
+        self.sign_btn.clicked.connect(self.open_signing)
         self.convert_btn = QPushButton("Convert")
         self.convert_btn.setObjectName("ConvertButton")
         self.convert_btn.clicked.connect(self.convert_file)
 
         bottom.addWidget(self.status, 1)
+        bottom.addWidget(self.sign_btn)
         bottom.addWidget(self.convert_btn)
         layout.addLayout(bottom)
 
@@ -160,6 +165,24 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Select a PDF or Word file", "", FILTER)
         if path:
             self.source_edit.setText(path)
+
+    def open_signing(self) -> None:
+        """Open the signing window, on the chosen file if it is already a PDF."""
+        from docshift.gui.signing import SigningWindow
+
+        source = self.source_edit.text().strip()
+        try:
+            path, conversion = check_input(source) if source else (None, None)
+        except ConversionError:
+            path, conversion = None, None
+
+        # Kept on self: a window nobody holds a reference to is collected, and
+        # closes itself a moment after opening.
+        self._signing = SigningWindow(
+            str(path) if conversion is PDF_TO_DOCX else None, parent=None
+        )
+        self._signing.show()
+        self._signing.raise_()
 
     def pick_output_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Select Output Folder")

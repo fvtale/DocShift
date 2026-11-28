@@ -103,6 +103,56 @@ if (!pictures) fail("the picture is missing from the PDF");
 console.log(`DOCX to PDF in ${((Date.now() - clock) / 1000).toFixed(1)}s: ` +
   `its text, its table, and ${pictures} picture(s), ${toPdf.data.length} bytes`);
 
+// -- signing ------------------------------------------------------------------
+
+clock = Date.now();
+const opened = engine.open("contract.pdf", pdf);
+if (!opened.ok) fail(`opening a PDF to sign failed: ${opened.message}`);
+if (opened.pages !== 2) fail(`expected 2 pages to sign, got ${opened.pages}`);
+const [pageWidth, pageHeight] = opened.sizes[0];
+// A4, which is what MuPDF makes when nobody says otherwise.
+if (Math.round(pageWidth) !== 595 || Math.round(pageHeight) !== 842) {
+  fail(`expected a 595x842 page, got ${pageWidth}x${pageHeight}`);
+}
+
+const preview = engine.page(0, 96);
+if (!preview.ok) fail(`rendering a page to sign on failed: ${preview.message}`);
+if (String.fromCharCode(...preview.png.slice(1, 4)) !== "PNG") fail("the page preview is not a PNG");
+
+pyodide.FS.writeFile("/tmp/ink.png", pyodide.runPython(`
+from pathlib import Path
+smoke_test.make_signature(Path("/tmp/ink.png"))
+Path("/tmp/ink.png").read_bytes()
+`).toJs());
+const ink = pyodide.FS.readFile("/tmp/ink.png");
+
+const signed = engine.sign(ink, [{ page: 0, x: 100, y: 600, width: 180, height: 60 }]);
+if (!signed.ok) fail(`signing failed: ${signed.message}`);
+if (signed.name !== "contract (signed).pdf") fail(`expected contract (signed).pdf, got ${signed.name}`);
+
+pyodide.FS.writeFile("/tmp/signed.pdf", signed.data);
+// The sample already carries pictures of its own, so look through every image
+// on the page for one at the corner the signature was placed at.
+const corners = pyodide.runPython(`
+import pymupdf
+with pymupdf.open("/tmp/signed.pdf") as document:
+    page = document[0]
+    spots = [
+        [round(rect.x0), round(rect.y0)]
+        for xref, *_ in page.get_images()
+        for rect in page.get_image_rects(xref)
+    ]
+spots
+`).toJs();
+const placed = corners.find(([x, y]) => Math.abs(x - 100) <= 8 && Math.abs(y - 600) <= 8);
+if (!corners.length) fail("the signed PDF has no images on page 1 at all");
+if (!placed) {
+  fail(`no image sits at 100,600; the page has images at ${corners.map((c) => c.join(",")).join(" ")}`);
+}
+const [placedX, placedY] = placed;
+console.log(`signed in ${((Date.now() - clock) / 1000).toFixed(1)}s: ` +
+  `${preview.png.length} byte preview, ink at ${placedX},${placedY}, ${signed.data.length} bytes out`);
+
 // -- what it refuses ----------------------------------------------------------
 
 const refused = engine.convert("notes.pdf", new TextEncoder().encode("not a pdf"));
@@ -110,3 +160,9 @@ if (refused.ok || refused.message !== "notes.pdf is not a PDF or a Word document
   fail(`a file that is neither was not refused properly: ${JSON.stringify(refused)}`);
 }
 console.log(`a file that is neither is refused: "${refused.message}"`);
+
+const unsignable = engine.open("letter.docx", docx);
+if (unsignable.ok || !unsignable.message.startsWith("Only PDFs can be signed.")) {
+  fail(`a Word document was not refused for signing: ${JSON.stringify(unsignable)}`);
+}
+console.log(`a Word document cannot be signed: "${unsignable.message}"`);

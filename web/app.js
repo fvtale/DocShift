@@ -1,5 +1,11 @@
-// The page's side of DocShift: choosing a file, showing progress, handing
-// back the DOCX. All the Python runs in worker.js; this file only talks to it.
+// The page's side of DocShift: choosing files, showing progress, handing back
+// what came out. All the Python runs in worker.js; this file only talks to it.
+//
+// Two jobs share one engine and one card: converting, and signing. The engine
+// is 38 MB and takes a few seconds to wake, so it is started once, on the
+// first file either job is given, and both wait on the same one.
+
+import { initSigning } from "./sign.js";
 
 const TYPES = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -8,6 +14,8 @@ const TYPES = {
 
 const $ = (id) => document.getElementById(id);
 const ui = {
+  tabs: [...document.querySelectorAll("[data-mode]")],
+  panels: { convert: $("panel-convert"), sign: $("panel-sign") },
   drop: $("drop"),
   file: $("file"),
   picked: $("picked"),
@@ -29,11 +37,98 @@ const LOADING = {
 };
 
 let worker = null;
-let ready = false;
-let chosen = null; // the File to convert
-let busy = false; // converting, or waiting on the engine so it can
-let waiting = false; // Convert was pressed before the engine was ready
+let nextId = 1;
+const waiting = new Map(); // id -> {resolve}
+let onStatus = () => {};
+
+let chosen = null;
+let busy = false;
 let downloadUrl = null;
+
+/* ---------- talking to the worker ---------- */
+
+function startWorker() {
+  if (worker) return worker;
+  worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if (data.type === "status") {
+      onStatus(LOADING[data.text] ?? `${data.text}…`);
+      return;
+    }
+    const pending = waiting.get(data.id);
+    if (!pending) return;
+    waiting.delete(data.id);
+    pending.resolve(data);
+  };
+  worker.onerror = (event) => {
+    event.preventDefault();
+    const message = event.message || "its script could not be loaded";
+    for (const [id, pending] of waiting) {
+      waiting.delete(id);
+      pending.resolve({ id, ok: false, failedToStart: true, message });
+    }
+    resetWorker();
+  };
+  return worker;
+}
+
+function resetWorker() {
+  worker?.terminate();
+  worker = null;
+}
+
+/* Sends one job to the worker and waits for its answer. Never rejects: a
+   refusal is an answer, and every caller has to show it either way. */
+function call(type, payload = {}, transfer = []) {
+  const id = nextId++;
+  return new Promise((resolve) => {
+    waiting.set(id, { resolve });
+    try {
+      startWorker().postMessage({ id, type, ...payload }, transfer);
+    } catch (error) {
+      waiting.delete(id);
+      resolve({ id, ok: false, message: String(error?.message ?? error) });
+    }
+  }).then((reply) => {
+    // A worker that died or never started leaves Python in no state to trust.
+    if (reply.restart || reply.failedToStart) resetWorker();
+    if (reply.failedToStart) {
+      reply.message =
+        `The converter could not load: ${reply.message}. Check your connection and ` +
+        `try again, or use DocShift for Windows, which works offline.`;
+    }
+    return reply;
+  });
+}
+
+/* ---------- modes ---------- */
+
+function showMode(mode) {
+  for (const tab of ui.tabs) {
+    const mine = tab.dataset.mode === mode;
+    tab.setAttribute("aria-selected", String(mine));
+    tab.tabIndex = mine ? 0 : -1;
+  }
+  for (const [name, panel] of Object.entries(ui.panels)) panel.hidden = name !== mode;
+}
+
+for (const tab of ui.tabs) {
+  tab.addEventListener("click", () => showMode(tab.dataset.mode));
+  tab.addEventListener("keydown", (event) => {
+    const order = ui.tabs.map((t) => t.dataset.mode);
+    const at = order.indexOf(tab.dataset.mode);
+    const to =
+      event.key === "ArrowRight" ? (at + 1) % order.length
+      : event.key === "ArrowLeft" ? (at - 1 + order.length) % order.length
+      : null;
+    if (to === null) return;
+    event.preventDefault();
+    showMode(order[to]);
+    ui.tabs[to].focus();
+  });
+}
+
+/* ---------- converting ---------- */
 
 function say(text) {
   ui.status.textContent = text;
@@ -87,58 +182,54 @@ async function sniff(file) {
   return null;
 }
 
-function startWorker() {
-  if (worker) return;
-  worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
-  worker.onmessage = ({ data }) => receive(data);
-  worker.onerror = (event) => {
-    event.preventDefault();
-    stopped(event.message || "its script could not be loaded");
-  };
-  worker.postMessage({ type: "warm" });
-}
-
-// Throws the engine away, so the next conversion starts a fresh one.
-function resetWorker() {
-  worker?.terminate();
-  worker = null;
-  ready = false;
-  waiting = false;
-}
-
-function receive(message) {
-  switch (message.type) {
-    case "status":
-      say(LOADING[message.text] ?? `${message.text}…`);
-      break;
-    case "ready":
-      ready = true;
-      if (waiting) {
-        waiting = false;
-        send();
-      } else if (chosen && !busy) {
-        say(`Ready to convert ${chosen.name}.`);
-      }
-      break;
-    case "failed-to-start":
-      stopped(message.message);
-      break;
-    case "result":
-      finish(message);
-      break;
+async function choose(file) {
+  if (!file) return;
+  if (busy) {
+    // Not the status line: the engine's own progress overwrites it.
+    ui.outcome.hidden = false;
+    ui.gaps.textContent =
+      `Still busy with the last file, so ${file.name} was not opened. ` +
+      `Choose it again once this one has finished.`;
+    ui.gaps.hidden = false;
+    return;
   }
+  clearOutcome();
+  chosen = null;
+  ui.convert.disabled = true;
+  ui.picked.textContent = `${file.name} · ${size(file.size)}`;
+  ui.picked.hidden = false;
+
+  const label = await sniff(file);
+  if (label === null) {
+    ui.convert.textContent = "Convert";
+    say("That file is neither a PDF nor a Word document.");
+    showError(`${file.name} is not a PDF or a Word document.`);
+    return;
+  }
+
+  chosen = file;
+  ui.convert.textContent = label;
+  ui.convert.disabled = false;
+  // Start the engine loading now, while they reach for the button.
+  call("warm").then((reply) => {
+    if (!reply.ok && reply.failedToStart) showError(reply.message);
+    else if (!busy && chosen) say(`Ready to convert ${chosen.name}.`);
+  });
+  say("Loading the converter…");
 }
 
-async function send() {
+async function runConversion() {
+  if (!chosen || busy) return;
+  clearOutcome();
+  setBusy(true);
+  onStatus = say;
   const file = chosen;
   say(`Converting ${file.name}…`);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  worker.postMessage({ type: "convert", name: file.name, bytes }, [bytes.buffer]);
-}
 
-function finish(result) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const result = await call("convert", { name: file.name, bytes }, [bytes.buffer]);
   setBusy(false);
-  if (result.restart) resetWorker();
+
   if (!result.ok) {
     say("Conversion failed.");
     showError(result.message);
@@ -170,89 +261,50 @@ function finish(result) {
   ui.download.focus();
 }
 
-// The engine could not load, or died under it.
-function stopped(reason) {
-  const hadStarted = ready;
-  resetWorker();
-  setBusy(false);
-  if (hadStarted) {
-    say("Conversion failed.");
-    showError(
-      `The converter stopped: ${reason}. A very large PDF can use more memory ` +
-        `than a browser tab is allowed; DocShift for Windows has no such limit.`,
-    );
-  } else {
-    say("The converter could not load.");
-    showError(
-      `The converter could not load: ${reason}. Check your connection and try ` +
-        `again, or use DocShift for Windows, which works offline.`,
-    );
-  }
-}
-
-async function choose(file) {
-  if (!file || busy) return;
-  clearOutcome();
-  chosen = null;
-  ui.convert.disabled = true;
-  ui.picked.textContent = `${file.name} · ${size(file.size)}`;
-  ui.picked.hidden = false;
-
-  const label = await sniff(file);
-  if (label === null) {
-    ui.convert.textContent = "Convert";
-    say("That file is neither a PDF nor a Word document.");
-    showError(`${file.name} is not a PDF or a Word document.`);
-    return;
-  }
-
-  chosen = file;
-  ui.convert.textContent = label;
-  ui.convert.disabled = false;
-  // Start loading now, while they reach for the button.
-  startWorker();
-  say(ready ? `Ready to convert ${file.name}.` : "Loading the converter…");
-}
-
-ui.convert.addEventListener("click", () => {
-  if (!chosen || busy) return;
-  clearOutcome();
-  setBusy(true);
-  startWorker();
-  if (ready) {
-    send();
-  } else {
-    waiting = true;
-    say("Loading the converter…");
-  }
-});
-
+ui.convert.addEventListener("click", runConversion);
 ui.file.addEventListener("change", () => {
   const file = ui.file.files[0];
-  // Cleared so that choosing the same file again still counts as a change.
-  ui.file.value = "";
+  ui.file.value = ""; // so choosing the same file again still counts as a change
   choose(file);
 });
 
-// A PDF dropped anywhere on the page is taken, rather than the browser
-// navigating away to display it and losing the page.
+/* ---------- signing ---------- */
+
+const signing = initSigning({
+  call,
+  onBusy: (on) => {
+    busy = on;
+    ui.working.hidden = !on;
+  },
+});
+
+// The engine is shared, so its progress belongs to whichever job is on screen.
+onStatus = (text) => (ui.panels.sign.hidden ? say(text) : signing.say(text));
+
+/* ---------- dropping a file anywhere ---------- */
+
+// A file dropped on the page goes to whichever job is on screen, rather than
+// the browser navigating away to display it and losing the page.
 for (const type of ["dragenter", "dragover"]) {
   window.addEventListener(type, (event) => {
     event.preventDefault();
-    if (!busy) ui.drop.classList.add("over");
+    if (!busy) document.body.classList.add("dropping");
   });
 }
 window.addEventListener("dragleave", (event) => {
-  if (!event.relatedTarget) ui.drop.classList.remove("over");
+  if (!event.relatedTarget) document.body.classList.remove("dropping");
 });
 window.addEventListener("drop", (event) => {
   event.preventDefault();
-  ui.drop.classList.remove("over");
-  choose(event.dataTransfer?.files?.[0]);
+  document.body.classList.remove("dropping");
+  const file = event.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (ui.panels.sign.hidden) choose(file);
+  else signing?.dropFile(file);
 });
 
-// Leaving mid-conversion throws the work away. Ask first, as the desktop app
-// does when its window is closed partway through.
+// Leaving mid-job throws the work away. Ask first, as the desktop app does
+// when its window is closed partway through.
 window.addEventListener("beforeunload", (event) => {
   if (busy) event.preventDefault();
 });

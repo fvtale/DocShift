@@ -62,7 +62,7 @@ jobs:
         # Catches syntax errors and bad imports in paths the tests do not
         # reach. The first upload of this project never got past this point:
         # its window module did not parse.
-        run: python -c "import docshift, docshift.__main__, docshift.cli, docshift.core.convert, docshift.core.pdf_to_docx, docshift.core.docx_to_pdf, docshift.gui.app, docshift.gui.style, docshift.gui.window; print('all modules import')"
+        run: python -c "import docshift, docshift.__main__, docshift.cli, docshift.core.convert, docshift.core.pdf_to_docx, docshift.core.docx_to_pdf, docshift.core.sign, docshift.gui.app, docshift.gui.signing, docshift.gui.style, docshift.gui.window; print('all modules import')"
 
       - name: Test
         run: python -m pytest -q

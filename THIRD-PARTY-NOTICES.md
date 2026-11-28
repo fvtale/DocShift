@@ -17,7 +17,7 @@ this repository, plus the projects linked below.
 | PySide6 (Qt) | the window | LGPL-3.0 | https://code.qt.io/cgit/pyside/pyside-setup.git/ |
 | shiboken6 | Qt's Python bindings | LGPL-3.0 | https://code.qt.io/cgit/pyside/pyside-setup.git/ |
 | pdf2docx | converting PDF to DOCX | MIT | https://github.com/ArtifexSoftware/pdf2docx |
-| PyMuPDF (MuPDF) | reading PDFs, and drawing the pages of one converted from Word | AGPL-3.0 | https://github.com/pymupdf/PyMuPDF |
+| PyMuPDF (MuPDF) | reading PDFs, drawing the pages of one converted from Word, and placing signatures | AGPL-3.0 | https://github.com/pymupdf/PyMuPDF |
 | python-docx | reading and writing Word files | MIT | https://github.com/python-openxml/python-docx |
 | lxml | XML for python-docx | BSD-3-Clause | https://github.com/lxml/lxml |
 | NumPy | image analysis | BSD-3-Clause | https://github.com/numpy/numpy |

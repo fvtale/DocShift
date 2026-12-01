@@ -1,14 +1,14 @@
-"""DocShift: free document conversion that runs on your own machine.
+"""DocShift: free document conversion and signing, on your own machine.
 
-PDF to Word, Word to PDF. Nothing is uploaded anywhere: the file is read and
-the converted one written locally.
+PDF to Word, Word to PDF, and your signature onto a PDF. Nothing is uploaded
+anywhere: the file is read and the new one written locally.
 
-  core/     the conversion engines -- no Qt, so they run without a display
-  gui/      the desktop window, the only package that imports Qt
-  cli.py    the same conversions from a terminal, and what CI drives
+  core/     the engines -- no Qt, so they run without a display
+  gui/      the windows, the only package that imports Qt
+  cli.py    the same jobs from a terminal, and what CI drives
 
 `python -m docshift` opens the window; `python -m docshift report.pdf` converts
-from the terminal.
+from the terminal, and `--sign-with` signs there too.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

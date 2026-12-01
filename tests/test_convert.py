@@ -157,26 +157,55 @@ class TestMissingPages:
         assert describe_pages((1, 2, 5)) == "pages 1, 2 and 5"
 
 
-def test_the_engine_import_leaves_logging_and_stdout_alone():
-    """pdf2docx configures the root logger when imported, and PyMuPDF prints a
-    deprecation warning to stdout. Neither may leak into the program.
+def test_the_engine_import_says_nothing_and_changes_nothing():
+    """Importing the engine must be silent, and must leave logging alone.
+
+    Three things try to spoil that, and each is somebody else's library
+    talking about itself:
+
+      pdf2docx calls logging.basicConfig() when imported, taking over the root
+      logger of whatever program imported it.
+
+      PyMuPDF 1 prints its `fitz` deprecation notice straight to stdout, where
+      the command line's one-path-per-line output lives.
+
+      PyMuPDF 2 says the same thing through the warnings machinery instead,
+      which puts it on stderr in front of the user.
 
     Run in a fresh interpreter: in this one, pdf2docx is long since imported.
     """
     code = (
-        "import logging\n"
-        "from docshift.core.pdf_to_docx import _load_engine\n"
-        "_load_engine()\n"
-        "root = logging.getLogger()\n"
-        "assert not root.handlers, root.handlers\n"
-        "assert root.level == logging.WARNING, root.level\n"
+        "import logging; "
+        "from docshift.core.pdf_to_docx import _load_engine; "
+        "_load_engine(); "
+        "root = logging.getLogger(); "
+        "assert not root.handlers, root.handlers; "
+        "assert root.level == logging.WARNING, root.level"
     )
     done = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=120
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == ""
+    assert done.stderr == "", f"the import printed something: {done.stderr!r}"
 
+
+def test_a_conversion_prints_nothing_but_the_path(make_pdf, tmp_path):
+    """The same thing from outside: run it and read what comes out.
+
+    Whichever PyMuPDF is installed, a plain conversion says one thing.
+    """
+    pdf = make_pdf(tmp_path / "report.pdf")
+    done = subprocess.run(
+        [sys.executable, "-m", "docshift", str(pdf)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == str(tmp_path / "report.docx")
+    assert done.stderr == "", f"a plain conversion complained: {done.stderr!r}"
 
 class TestDirection:
     """Which way a file converts is read out of the file, not off its name."""

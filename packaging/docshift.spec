@@ -43,7 +43,12 @@ a = Analysis(
     ],
     # pdf2docx ships a Tk interface of its own that DocShift never opens.
     # Without this, Tcl/Tk rides along in every download.
-    excludes=["tkinter", "pdf2docx.gui"],
+    #
+    # pymupdf.layout is PyMuPDF 2's document-layout analyser. DocShift never
+    # calls it -- pdf2docx does its own layout analysis with OpenCV, and
+    # neither the signing nor the Word drawing has any use for it -- and
+    # `import pymupdf` does not pull it in, so it can go.
+    excludes=["tkinter", "pdf2docx.gui", "pymupdf.layout"],
 )
 
 # Two large libraries DocShift never loads. OpenCV's FFmpeg plugin reads and
@@ -55,6 +60,16 @@ a = Analysis(
 # prove nothing needed went with them.
 UNUSED = ("opencv_videoio_ffmpeg", "opengl32sw")
 a.binaries = [entry for entry in a.binaries if not Path(entry[0]).name.startswith(UNUSED)]
+
+# The layout analyser's weight is not its code but the machine learning models
+# beside it: ONNX files and their resources, 51 MB, collected as data by
+# PyMuPDF's own PyInstaller hook and so untouched by the exclude above.
+# Leaving them in made the download 145.2 MB instead of 98.4, for a feature
+# nothing here calls. The smoke test converts and signs real files with what
+# remains, which is how we know the models were not load-bearing.
+a.datas = [
+    entry for entry in a.datas if not Path(entry[0]).as_posix().startswith("pymupdf/layout/")
+]
 
 pyz = PYZ(a.pure)
 exe = EXE(

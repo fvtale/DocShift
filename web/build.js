@@ -24,7 +24,7 @@ const OUT = join(ROOT, "dist", "web");
 // alongside today.
 const WHEELS = { "pdf2docx": "0.5.13", "python-docx": "1.2.0" };
 
-const PAGE = ["index.html", "app.js", "worker.js", "engine.js", ".htaccess"];
+const PAGE = ["index.html", "app.js", "sign.js", "worker.js", "engine.js", ".htaccess"];
 
 // The engine, unchanged from the desktop app, plus the browser's glue.
 const PYTHON = {
@@ -33,6 +33,7 @@ const PYTHON = {
   "docshift/core/convert.py": join(ROOT, "docshift", "core", "convert.py"),
   "docshift/core/pdf_to_docx.py": join(ROOT, "docshift", "core", "pdf_to_docx.py"),
   "docshift/core/docx_to_pdf.py": join(ROOT, "docshift", "core", "docx_to_pdf.py"),
+  "docshift/core/sign.py": join(ROOT, "docshift", "core", "sign.py"),
   "docshift_web.py": join(WEB, "docshift_web.py"),
 };
 

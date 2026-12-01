@@ -27,8 +27,10 @@ import importlib
 import os
 import uuid
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 # The PDF header may sit anywhere in the first kilobyte. Acrobat accepts that,
 # so MuPDF does, and so does this check.
@@ -36,6 +38,10 @@ _HEADER_WINDOW = 1024
 
 # The binary .doc format Word wrote until 2007, which DocShift cannot read.
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+# Whatever the work handed to write_output() gives back, handed back in turn.
+T = TypeVar("T")
 
 
 class ConversionError(RuntimeError):
@@ -48,9 +54,15 @@ class Conversion:
 
     name: str  # "PDF to DOCX", as the button and the status line say it
     target_suffix: str
-    engine: str  # the module whose run() does the work
+    # The module whose run() does the work, for the jobs `convert()` dispatches.
+    # Signing is not one of them -- it needs to be told where to put the
+    # signature, so it has its own entry point in core/sign.py and carries this
+    # dataclass only to name itself in a Result.
+    engine: str | None = None
 
     def run(self, source: Path, target: Path) -> Outcome:
+        if self.engine is None:
+            raise RuntimeError(f"{self.name} is not something convert() can dispatch")
         # Imported on use, not at startup: pdf2docx brings NumPy and OpenCV with
         # it, and converting one way should never load the other way's engine.
         return importlib.import_module(self.engine).run(source, target)
@@ -100,17 +112,13 @@ def convert(
     or beside the original when no folder is given.
     """
     path, conversion = check_input(source)
-    folder = _prepare_folder(Path(output_dir) if output_dir else path.parent)
-
-    partial = _temporary_file(folder, conversion.target_suffix)
-    try:
-        outcome = conversion.run(path, partial)
-        target = output_path(path, folder, conversion.target_suffix, overwrite=overwrite)
-        _rename(partial, target)
-    finally:
-        # Already gone once the rename succeeded. Otherwise it is a failed
-        # conversion's half-written file, and nobody asked for that.
-        _discard(partial)
+    target, outcome = write_output(
+        path,
+        Path(output_dir) if output_dir else path.parent,
+        conversion.target_suffix,
+        lambda partial: conversion.run(path, partial),
+        overwrite=overwrite,
+    )
 
     return Result(
         output=target,
@@ -119,6 +127,38 @@ def convert(
         skipped=outcome.skipped,
         notes=outcome.notes,
     )
+
+
+def write_output(
+    source: Path,
+    folder: Path,
+    suffix: str,
+    work: Callable[[Path], T],
+    *,
+    overwrite: bool = False,
+    tag: str = "",
+) -> tuple[Path, T]:
+    """Run `work` on a temporary file, then put the result where it belongs.
+
+    Everything DocShift writes goes through here, so every one of them keeps
+    the same promises: the folder is created if it has to be, the work writes
+    to a temporary file beside its destination, and that file is renamed into
+    place only once the work has finished. A job that fails partway leaves
+    nothing behind, and nothing existing is replaced unless asked.
+
+    Returns where the file landed, and whatever `work` returned.
+    """
+    folder = _prepare_folder(folder)
+    partial = _temporary_file(folder, suffix)
+    try:
+        value = work(partial)
+        target = output_path(source, folder, suffix, overwrite=overwrite, tag=tag)
+        _rename(partial, target)
+    finally:
+        # Already gone once the rename succeeded. Otherwise it is a failed
+        # job's half-written file, and nobody asked for that.
+        _discard(partial)
+    return target, value
 
 
 def check_input(source: str | os.PathLike[str]) -> tuple[Path, Conversion]:
@@ -151,13 +191,20 @@ def check_input(source: str | os.PathLike[str]) -> tuple[Path, Conversion]:
     raise ConversionError(f"{path.name} is not a PDF or a Word document.")
 
 
-def output_path(source: Path, folder: Path, suffix: str, *, overwrite: bool = False) -> Path:
+def output_path(
+    source: Path, folder: Path, suffix: str, *, overwrite: bool = False, tag: str = ""
+) -> Path:
     """Where the conversion of `source` goes.
 
     `folder/report.docx`, unless that exists and `overwrite` is off, in which
     case the first free one of `report (1).docx`, `report (2).docx`, ...
+
+    `tag` names what was done when the format does not change, so signing a PDF
+    writes `report (signed).pdf` rather than silently queueing up behind the
+    original as `report (1).pdf`.
     """
-    target = folder / f"{source.stem}{suffix}"
+    stem = f"{source.stem} ({tag})" if tag else source.stem
+    target = folder / f"{stem}{suffix}"
     # Replacing is never allowed to land on the original. That only happens to a
     # file saved under the other format's extension, which is exactly the case
     # where it would destroy the only copy.
@@ -166,7 +213,7 @@ def output_path(source: Path, folder: Path, suffix: str, *, overwrite: bool = Fa
     number = 0
     while target.exists():
         number += 1
-        target = folder / f"{source.stem} ({number}){suffix}"
+        target = folder / f"{stem} ({number}){suffix}"
     return target
 
 

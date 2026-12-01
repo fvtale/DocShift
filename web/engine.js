@@ -67,27 +67,47 @@ export async function startEngine({
 
   onStatus("Loading the conversion engine");
   const web = pyodide.pyimport("docshift_web");
-  // Load both engines -- pdf2docx with NumPy, OpenCV and MuPDF behind it, and
-  // the Word reader -- now rather than on the first conversion, which should
-  // start the moment someone presses Convert.
+  // Load the engines -- pdf2docx with NumPy, OpenCV and MuPDF behind it, the
+  // Word reader, and the signer -- now rather than on the first conversion,
+  // which should start the moment someone presses the button.
   pyodide.runPython(
     "from docshift.core.pdf_to_docx import _load_engine; _load_engine()\n" +
-      "import docshift.core.docx_to_pdf\n",
+      "import docshift.core.docx_to_pdf\n" +
+      "import docshift.core.sign\n",
   );
+
+  // Python hands back a dict; the page wants a plain object, and the proxy in
+  // between has to be released by hand or the tab leaks one per call.
+  function unwrap(result) {
+    try {
+      return result.toJs({ dict_converter: Object.fromEntries });
+    } finally {
+      result.destroy();
+    }
+  }
 
   return {
     manifest,
     pyodide,
 
-    // Runs synchronously inside Python. In the browser that is the worker's
-    // thread, never the page's, so the page stays responsive throughout.
+    // All of these run synchronously inside Python. In the browser that is the
+    // worker's thread, never the page's, so the page stays responsive.
     convert(name, bytes, onProgress = () => {}) {
-      const result = web.convert_bytes(name, bytes, onProgress);
-      try {
-        return result.toJs({ dict_converter: Object.fromEntries });
-      } finally {
-        result.destroy();
-      }
+      return unwrap(web.convert_bytes(name, bytes, onProgress));
+    },
+
+    // Signing is a conversation: the PDF stays open in the worker between
+    // these calls, so the page can show it before anything is signed.
+    open(name, bytes) {
+      return unwrap(web.open_pdf(name, bytes));
+    },
+
+    page(index, dpi = 96) {
+      return unwrap(web.page_png(index, dpi));
+    },
+
+    sign(signature, placements) {
+      return unwrap(web.sign_pdf(signature, placements));
     },
   };
 }

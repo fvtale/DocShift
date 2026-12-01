@@ -7,6 +7,8 @@ a CI runner, and not on a Windows machine with the screen locked.
 from __future__ import annotations
 
 import os
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -36,6 +38,69 @@ def make_pdf():
             )
         else:
             document.save(str(path))
+        document.close()
+        return path
+
+    return make
+
+
+def png_rgba(width: int, height: int, pixel) -> bytes:
+    """A PNG with an alpha channel, built here rather than with an image library.
+
+    DocShift installs no image library -- MuPDF reads pictures, it does not
+    compose them -- and the tests are not the place to add a dependency the app
+    does not have.
+    """
+    rows = b"".join(
+        b"\x00" + b"".join(bytes(pixel(x, y)) for x in range(width)) for y in range(height)
+    )
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.fixture
+def signature_png():
+    """Ink that looks like a signature to a test: a solid stroke on clear paper."""
+
+    def make(width: int = 240, height: int = 80, *, transparent: bool = True) -> bytes:
+        def pixel(x, y):
+            # A diagonal stroke, thick enough to survive being scaled down.
+            on_stroke = abs((y / height) - (x / width)) < 0.12
+            if on_stroke:
+                return (20, 20, 40, 255)
+            return (0, 0, 0, 0) if transparent else (255, 255, 255, 255)
+
+        return png_rgba(width, height, pixel)
+
+    return make
+
+
+@pytest.fixture
+def blank_pdf():
+    """An empty page of a given size and rotation, for signing onto."""
+
+    def make(path, pages: int = 1, *, rotation: int = 0, width: float = 612, height: float = 792):
+        import pymupdf
+
+        document = pymupdf.open()
+        for _ in range(pages):
+            page = document.new_page(width=width, height=height)
+            if rotation:
+                page.set_rotation(rotation)
+        document.save(str(path))
         document.close()
         return path
 

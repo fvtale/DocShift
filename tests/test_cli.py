@@ -95,3 +95,101 @@ class TestEntryPoint:
 
     def test_in_a_terminal_a_file_is_the_command_line(self):
         assert not entry.opened_from_explorer(["report.pdf"])
+
+
+class TestSigning:
+    def test_it_signs_and_prints_the_path(self, make_pdf, signature_png, tmp_path, capsys):
+        pdf = make_pdf(tmp_path / "contract.pdf")
+        ink = tmp_path / "signature.png"
+        ink.write_bytes(signature_png())
+
+        assert main([str(pdf), "--sign-with", str(ink)]) == 0
+        assert capsys.readouterr().out == f"{tmp_path / 'contract (signed).pdf'}\n"
+        assert (tmp_path / "contract (signed).pdf").exists()
+
+    def test_without_a_position_it_goes_near_the_bottom_left(
+        self, make_pdf, signature_png, read_pdf, tmp_path
+    ):
+        """The default has to follow the paper, not a fixed guess."""
+        import pymupdf
+
+        pdf = make_pdf(tmp_path / "contract.pdf")
+        ink = tmp_path / "signature.png"
+        ink.write_bytes(signature_png())
+        assert main([str(pdf), "--sign-with", str(ink)]) == 0
+
+        with pymupdf.open(str(tmp_path / "contract (signed).pdf")) as document:
+            page = document[0]
+            height = page.rect.height
+            spots = [rect for xref, *_ in page.get_images() for rect in page.get_image_rects(xref)]
+        assert spots, "nothing was drawn"
+        assert spots[0].x0 < 120, "not near the left edge"
+        assert spots[0].y1 > height - 160, "not near the bottom"
+
+    def test_an_explicit_position_is_used(self, make_pdf, signature_png, tmp_path):
+        import pymupdf
+
+        pdf = make_pdf(tmp_path / "contract.pdf", ["First page", "Second page"])
+        ink = tmp_path / "signature.png"
+        ink.write_bytes(signature_png())
+        assert main([str(pdf), "--sign-with", str(ink), "--page", "2",
+                     "--at", "120,300", "--size", "150x50"]) == 0
+
+        with pymupdf.open(str(tmp_path / "contract (signed).pdf")) as document:
+            assert not document[0].get_images(), "page 1 should be untouched"
+            spots = [
+                rect for xref, *_ in document[1].get_images()
+                for rect in document[1].get_image_rects(xref)
+            ]
+        assert spots and abs(spots[0].x0 - 120) < 3 and abs(spots[0].y0 - 300) < 3
+
+    def test_a_missing_signature_file_is_a_usage_error(self, make_pdf, tmp_path):
+        pdf = make_pdf(tmp_path / "contract.pdf")
+        with pytest.raises(SystemExit) as exit_:
+            main([str(pdf), "--sign-with", str(tmp_path / "nowhere.png")])
+        assert exit_.value.code == 2
+
+    def test_a_nonsense_size_is_a_usage_error(self, make_pdf, signature_png, tmp_path):
+        pdf = make_pdf(tmp_path / "contract.pdf")
+        ink = tmp_path / "signature.png"
+        ink.write_bytes(signature_png())
+        with pytest.raises(SystemExit) as exit_:
+            main([str(pdf), "--sign-with", str(ink), "--size", "huge"])
+        assert exit_.value.code == 2
+
+    def test_placement_options_need_a_signature(self, make_pdf, tmp_path):
+        pdf = make_pdf(tmp_path / "contract.pdf")
+        with pytest.raises(SystemExit) as exit_:
+            main([str(pdf), "--at", "10,10"])
+        assert exit_.value.code == 2
+
+    def test_a_word_document_is_refused(self, make_docx, signature_png, tmp_path, capsys):
+        letter = make_docx(tmp_path / "letter.docx")
+        ink = tmp_path / "signature.png"
+        ink.write_bytes(signature_png())
+        assert main([str(letter), "--sign-with", str(ink)]) == 1
+        assert "Only PDFs can be signed." in capsys.readouterr().err
+
+
+class TestDoctor:
+    """What a packaged build runs to prove it has all its pieces."""
+
+    def test_it_finds_everything_in_a_working_install(self, capsys):
+        assert main(["--doctor"]) == 0
+        printed = capsys.readouterr().out
+        for piece in ("PDF to DOCX", "DOCX to PDF", "Signing", "The signing window"):
+            assert f"{piece}: present" in printed, piece
+
+    def test_it_reports_a_missing_piece(self, monkeypatch, capsys):
+        import importlib
+
+        real = importlib.import_module
+
+        def missing(name, *args, **kwargs):
+            if name == "docshift.core.sign":
+                raise ImportError("no module named docshift.core.sign")
+            return real(name, *args, **kwargs)
+
+        monkeypatch.setattr("docshift.cli.importlib.import_module", missing)
+        assert main(["--doctor"]) == 1
+        assert "Signing is MISSING" in capsys.readouterr().err

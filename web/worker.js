@@ -5,12 +5,13 @@
 // scrolling, clicks and the progress line until it finished -- the same
 // reason the desktop app converts on a worker thread.
 //
-// Messages in:   {type: "warm"}                     start loading, if not already
-//                {type: "convert", name, bytes}     convert one PDF
-// Messages out:  {type: "status", text}             loading or converting
-//                {type: "ready"}                    the engine is loaded
-//                {type: "failed-to-start", message}
-//                {type: "result", ...}              see docshift_web.convert()
+// Every message from the page carries an id and gets exactly one reply with
+// the same id, so the page can await a call. Status lines are the exception:
+// they arrive whenever there is something to say, with no id.
+//
+//   in   {id, type: "warm" | "convert" | "open" | "page" | "sign", ...}
+//   out  {id, ok: true, ...} | {id, ok: false, message, restart?}
+//   out  {type: "status", text}
 
 import { PYODIDE_URL, startEngine } from "./engine.js";
 
@@ -33,36 +34,53 @@ function engine() {
   return starting;
 }
 
+// What each job does, and which of its reply's fields can be handed over
+// rather than copied.
+const JOBS = {
+  warm: () => ({}),
+  convert: (ready, { name, bytes }) =>
+    ready.convert(name, bytes, (text) => postMessage({ type: "status", text })),
+  open: (ready, { name, bytes }) => ready.open(name, bytes),
+  page: (ready, { index, dpi }) => ready.page(index, dpi),
+  sign: (ready, { signature, placements }) => ready.sign(signature, placements),
+};
+
 self.onmessage = async ({ data }) => {
+  const { id, type } = data;
+  const job = JOBS[type];
+  if (!job) {
+    postMessage({ id, ok: false, message: `The worker was asked for "${type}", which it has no idea about.` });
+    return;
+  }
+
   let ready;
   try {
     ready = await engine();
   } catch (error) {
-    postMessage({ type: "failed-to-start", message: String(error?.message ?? error) });
+    postMessage({
+      id,
+      ok: false,
+      failedToStart: true,
+      message: String(error?.message ?? error),
+    });
     return;
   }
 
-  if (data.type === "warm") {
-    postMessage({ type: "ready" });
-    return;
-  }
-
-  if (data.type === "convert") {
-    try {
-      const result = ready.convert(data.name, data.bytes, (text) => postMessage({ type: "status", text }));
-      // Hand the converted file over rather than copying it.
-      postMessage({ type: "result", ...result }, result.data ? [result.data.buffer] : []);
-    } catch (error) {
-      // A bug in DocShift, or the tab running out of memory on a huge PDF --
-      // not a bad file, which comes back as a result with ok: false. Python
-      // may be left in a broken state, so the page starts a fresh engine for
-      // the next file.
-      postMessage({
-        type: "result",
-        ok: false,
-        restart: true,
-        message: `Something went wrong inside DocShift: ${error?.message ?? error}`,
-      });
-    }
+  try {
+    const reply = { id, ok: true, ...job(ready, data) };
+    // Hand the bytes over rather than copying them: a signed PDF can be large,
+    // and a copy would mean two of it in the tab at once.
+    const transfer = [reply.data, reply.png].filter(Boolean).map((bytes) => bytes.buffer);
+    postMessage(reply, transfer);
+  } catch (error) {
+    // A bug in DocShift, or the tab running out of memory on a huge file --
+    // not a bad file, which comes back from Python as ok: false. Python may be
+    // left in a broken state, so the page starts a fresh engine next time.
+    postMessage({
+      id,
+      ok: false,
+      restart: true,
+      message: `Something went wrong inside DocShift: ${error?.message ?? error}`,
+    });
   }
 };

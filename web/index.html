@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DocShift — PDF and Word conversion in your browser, free</title>
-<meta name="description" content="Turn a PDF into an editable Word document, or a Word document into a PDF, right in your browser. Free, no sign-up, no page limits, and the file never leaves your computer.">
+<title>DocShift — convert and sign documents in your browser, free</title>
+<meta name="description" content="Turn a PDF into an editable Word document, a Word document into a PDF, or sign a PDF — right in your browser. Free, no sign-up, no page limits, and the file never leaves your computer.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="favicon.ico">
 <link rel="stylesheet" href="/assets/circuit.css">
@@ -173,6 +173,91 @@ h1, h2, h3 { margin: 0; line-height: 1.15; font-weight: 600; letter-spacing: -0.
 
 .fine { margin: 14px 0 0; max-width: 700px; color: var(--dim); font-size: 0.84rem; }
 
+/* ---------- Two jobs, one card ---------- */
+.modes { display: flex; gap: 6px; margin: 20px 0 0; border-bottom: 1px solid var(--line); }
+.mode {
+  font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--muted);
+  background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 9px 14px; margin-bottom: -1px; cursor: pointer;
+  transition: color var(--fast), border-color var(--fast);
+}
+.mode:hover { color: var(--fg); }
+.mode[aria-selected="true"] { color: var(--red); border-bottom-color: var(--red); }
+
+.step { margin: 22px 0 0; }
+.step h3 {
+  font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.16em; color: var(--dim);
+}
+.button.small { padding: 7px 12px; font-size: 0.85rem; }
+
+/* ---------- The signature pad ---------- */
+.pen { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; }
+.pen-tab {
+  font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--muted);
+  background: var(--bg-raised); border: 1px solid #352026; border-radius: 8px;
+  padding: 7px 14px; cursor: pointer; transition: color var(--fast), border-color var(--fast);
+}
+.pen-tab[aria-selected="true"] { color: #fff; background: var(--red-deep); border-color: var(--red); }
+.pen #pad-clear { margin-left: auto; }
+
+.pad-wrap { position: relative; margin: 10px 0 0; }
+#pad {
+  display: block; width: 100%; height: 150px;
+  background: var(--field); border: 1px dashed #4a1f27; border-radius: 12px;
+  touch-action: none;  /* a finger should draw, not scroll the page */
+}
+#pad.drawable { cursor: crosshair; }
+#pad.wants-ink { animation: nudge 450ms ease-out; }
+@keyframes nudge {
+  0%, 100% { border-color: #4a1f27; }
+  50% { border-color: var(--red); }
+}
+.pad-hint {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  pointer-events: none; color: var(--dim); font-size: 0.9rem;
+}
+.typed-row { display: flex; gap: 10px; margin: 10px 0 0; flex-wrap: wrap; }
+.typed-row input, .typed-row select {
+  font: inherit; color: var(--fg); background: var(--field);
+  border: 1px solid #2f1418; border-radius: 10px; padding: 10px 12px;
+}
+.typed-row input { flex: 1 1 220px; }
+.typed-row input:focus, .typed-row select:focus { outline: none; border-color: var(--red); }
+
+/* ---------- The page being signed ---------- */
+.pager { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; flex-wrap: wrap; }
+.page-label { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+.placed { margin-left: auto; font-size: 0.82rem; color: var(--dim); }
+
+.sheet {
+  position: relative; margin: 10px 0 0; max-width: 100%;
+  background: #fff; border: 1px solid var(--line); border-radius: 6px;
+  overflow: hidden; touch-action: none;
+}
+.sheet img { display: block; width: 100%; height: auto; }
+.sheet-boxes { position: absolute; inset: 0; }
+
+.placement {
+  position: absolute; cursor: grab;
+  background-repeat: no-repeat; background-size: 100% 100%;
+  border: 1px dashed rgba(255, 77, 90, 0.9);
+  border-radius: 2px;
+}
+.placement:active { cursor: grabbing; }
+.placement:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.placement-remove {
+  position: absolute; top: -11px; right: -11px; width: 22px; height: 22px;
+  display: grid; place-items: center; padding: 0; cursor: pointer;
+  font: inherit; line-height: 1; color: #fff;
+  background: var(--red-deep); border: 1px solid var(--red); border-radius: 50%;
+}
+.placement-handle {
+  position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px;
+  background: var(--red); border-radius: 3px; cursor: nwse-resize;
+}
+.signing-note { margin-top: 20px; }
+
 /* ---------- Sections ---------- */
 section { padding: 52px 0; }
 section > .shell > h2 { font-size: clamp(1.5rem, 4vw, 2rem); margin: 9px 0 0; }
@@ -236,18 +321,27 @@ footer p { margin: 0; max-width: 70ch; line-height: 1.55; }
 <div class="hero">
   <div class="shell">
     <div class="label">DocShift</div>
-    <h1>PDF to Word, Word to PDF, right in your browser.</h1>
+    <h1>Convert documents. Sign PDFs. In your browser.</h1>
     <p class="lede">
-      Turn a PDF into an editable Word document, or a Word document into a PDF.
-      <strong>Free, with no sign-up and no page limits, and the file never leaves
-      your computer.</strong> The conversion runs here, in this tab.
+      Turn a PDF into an editable Word document, a Word document into a PDF, or
+      put your signature on a PDF. <strong>Free, with no sign-up and no page
+      limits, and the file never leaves your computer.</strong> All of it runs
+      here, in this tab.
     </p>
 
     <div class="converter" id="converter" aria-labelledby="converter-title">
       <div class="working" id="working" hidden></div>
-      <h2 id="converter-title">PDF ↔ DOCX</h2>
+      <h2 id="converter-title">Convert or sign</h2>
       <p class="sub">Minimal conversion, dark interface, fast workflow.</p>
 
+      <div class="modes" role="tablist" aria-label="What to do with a file">
+        <button class="mode" type="button" role="tab" data-mode="convert"
+                aria-selected="true" aria-controls="panel-convert" id="tab-convert">Convert</button>
+        <button class="mode" type="button" role="tab" data-mode="sign" tabindex="-1"
+                aria-selected="false" aria-controls="panel-sign" id="tab-sign">Sign</button>
+      </div>
+
+      <section id="panel-convert" role="tabpanel" aria-labelledby="tab-convert">
       <label class="drop" id="drop">
         <input class="sr-only" type="file" id="file" accept=".pdf,.docx,.docm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
         <strong>Drop a PDF or Word file here, or choose one</strong>
@@ -267,6 +361,71 @@ footer p { margin: 0; max-width: 70ch; line-height: 1.55; }
         <p class="gaps" id="gaps" hidden></p>
         <p class="error" id="error" role="alert" hidden></p>
       </div>
+      </section>
+
+      <section id="panel-sign" role="tabpanel" aria-labelledby="tab-sign" hidden>
+        <label class="drop" id="sign-drop">
+          <input class="sr-only" type="file" id="sign-file" accept=".pdf,application/pdf">
+          <strong>Drop the PDF to sign here, or choose one</strong>
+          <span class="hint">It stays on this computer. Nothing is uploaded.</span>
+          <span class="picked" id="sign-picked" hidden></span>
+        </label>
+
+        <div id="signer" hidden>
+          <div class="step">
+            <h3>1 · Your signature</h3>
+            <div class="pen" role="tablist" aria-label="How to make your signature">
+              <button class="pen-tab" type="button" role="tab" id="pen-draw" aria-selected="true">Draw</button>
+              <button class="pen-tab" type="button" role="tab" id="pen-type" aria-selected="false">Type</button>
+              <button class="button quiet small" type="button" id="pad-clear">Clear</button>
+            </div>
+            <div class="pad-wrap">
+              <canvas id="pad" aria-label="Draw your signature with the mouse, a finger or a pen"></canvas>
+              <span class="pad-hint" id="pad-hint">Draw your signature here</span>
+            </div>
+            <div class="typed-row" hidden>
+              <input type="text" id="typed" placeholder="Your name" autocomplete="name" spellcheck="false">
+              <label class="sr-only" for="typeface">Handwriting style</label>
+              <select id="typeface"></select>
+            </div>
+          </div>
+
+          <div class="step">
+            <h3>2 · Where it goes</h3>
+            <div class="pager">
+              <button class="button quiet small" type="button" id="page-previous">Previous</button>
+              <span class="page-label" id="page-label">Page 1</span>
+              <button class="button quiet small" type="button" id="page-next">Next</button>
+              <span class="placed" id="placed-count">Nothing placed yet</span>
+            </div>
+            <div class="sheet" id="sheet">
+              <img id="sheet-image" alt="The page you are signing">
+              <div class="sheet-boxes" id="sheet-boxes"></div>
+            </div>
+            <p class="hint">Click the page to put your signature there. Drag it about, drag its
+              corner to resize, and use the × to take it off again.</p>
+          </div>
+
+          <div class="actions">
+            <p class="status" id="sign-status" role="status" aria-live="polite"></p>
+            <button class="button" type="button" id="apply-signature" disabled>Sign and download</button>
+          </div>
+
+          <div class="outcome" id="sign-outcome" hidden>
+            <div class="done">
+              <a class="button" id="sign-download" href="#" hidden>Download</a>
+            </div>
+            <p class="gaps" id="sign-notes" hidden></p>
+            <p class="error" id="sign-error" role="alert" hidden></p>
+          </div>
+        </div>
+
+        <p class="fine signing-note">
+          This draws your signature into the page, the same as signing a printout
+          and scanning it back. It is not a certificate-based digital signature,
+          and DocShift does not pretend otherwise.
+        </p>
+      </section>
 
       <noscript>
         <p class="error">DocShift needs JavaScript: the conversion runs in your browser.</p>
@@ -311,6 +470,12 @@ footer p { margin: 0; max-width: 70ch; line-height: 1.55; }
           back less than you gave it.</p>
       </div>
       <div class="point">
+        <h3>Signing, not uploading</h3>
+        <p>Draw or type your signature, put it where it belongs, and it is drawn
+          into the page — like signing a printout, except nobody emails your
+          contract to a server first.</p>
+      </div>
+      <div class="point">
         <h3>Word to PDF, without Word</h3>
         <p>Nothing here owns a copy of Word, so DocShift draws the document
           itself: headings, formatting, lists, tables, pictures, page size and
@@ -332,9 +497,9 @@ footer p { margin: 0; max-width: 70ch; line-height: 1.55; }
     <div class="label">Windows app</div>
     <h2>Rather have an app?</h2>
     <p class="intro">
-      DocShift for Windows is the same converter as a single program: both
-      directions, nothing to download on each visit, faster on long documents,
-      and it works offline.
+      DocShift for Windows is the same converter and the same signing, as a
+      single program: nothing to download on each visit, faster on long
+      documents, and it works offline.
     </p>
     <p style="margin: 22px 0 0; display: flex; gap: 12px; flex-wrap: wrap;">
       <a class="button" href="https://github.com/fvtale/DocShift/releases/latest/download/DocShift-windows.zip">Download for Windows</a>

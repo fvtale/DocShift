@@ -1,11 +1,12 @@
 # DocShift
 
-Free document conversion, on your own machine, with a minimalist black and red
-interface. Nothing is uploaded, nothing is metered, and it stays free.
+Free document conversion and signing, on your own machine, with a minimalist
+black and red interface. Nothing is uploaded, nothing is metered, and it stays
+free.
 
 | | |
 | --- | --- |
-| **Converts** | PDF → Word, and Word → PDF |
+| **Does** | PDF → Word, Word → PDF, and signing a PDF |
 | **Runs on** | Windows, as a single `.exe`; any browser, at [datarail.org/docshift](https://datarail.org/docshift); anywhere Python and Qt run |
 | **Costs** | Nothing, forever. The source is [public domain](LICENSE) |
 
@@ -15,7 +16,9 @@ interface. Nothing is uploaded, nothing is metered, and it stays free.
 
 Converting between standard file formats is a solved problem that keeps being
 sold back to people — per page, per month, or in exchange for uploading their
-documents to someone else's server. DocShift does it locally, for free.
+documents to someone else's server. Signing one is the same story, usually
+worse: the contract goes to a stranger's server to have a picture of your name
+put on it. DocShift does both locally, for free.
 
 ---
 
@@ -23,10 +26,10 @@ documents to someone else's server. DocShift does it locally, for free.
 
 ### In your browser, nothing to install
 
-[**datarail.org/docshift**](https://datarail.org/docshift) converts without
-installing anything. The page loads the same converter into your browser and
-runs it there, so the PDF is never uploaded — there is no server to upload it
-to. The first conversion downloads about 38 MB of Python and PDF libraries,
+[**datarail.org/docshift**](https://datarail.org/docshift) converts and signs
+without installing anything. The page loads the same engines into your browser
+and runs them there, so your file is never uploaded — there is no server to
+upload it to. The first job downloads about 38 MB of Python and PDF libraries,
 once.
 
 ### Windows, no Python needed
@@ -81,6 +84,34 @@ it.
 - Dropping a PDF or Word file onto `DocShift.exe`, or **Open with →
   DocShift**, opens the window with that file filled in.
 
+## Signing a PDF
+
+Press **Sign a PDF...** in the window, or the **Sign** tab on the web version.
+Draw your signature with the mouse, a finger or a pen — or type your name and
+pick a handwriting — then click the page where it goes. Drag it about, drag its
+corner to resize, and sign as many pages as you need in one pass.
+
+What comes out is `contract (signed).pdf`, beside the original, which is never
+written to.
+
+- **The signature is drawn into the page**, not clipped on as an annotation a
+  reader can select and drag off.
+- It keeps its proportions when resized. Stretched handwriting reads as a
+  forgery even when it is not one.
+- Pages someone has turned are handled: the signature lands where the preview
+  showed it, the right way up, at any rotation.
+- A PDF that already carries a certificate signature still signs — and DocShift
+  tells you that changing the file has broken that certificate, because any
+  change does.
+
+**This is a picture of your signature, not a cryptographic one.** It is the
+same thing as signing a printout and scanning it back: it carries intent, which
+is what the great majority of documents are asking for, and it is what the
+subscription services charge for. It is *not* a certificate-based digital
+signature (PAdES), which proves who signed and that nothing changed afterwards.
+That needs a certificate issued to you. DocShift says which of the two it is
+doing rather than implying the stronger one.
+
 ### Command line
 
 ```bash
@@ -88,7 +119,15 @@ python -m docshift report.pdf                    # report.docx, beside it
 python -m docshift letter.docx                   # letter.pdf, beside it
 python -m docshift *.pdf *.docx -o converted/    # many at once, into a folder
 python -m docshift report.pdf --overwrite        # replace report.docx
+
+# Signing. Positions are in points from the top-left, 72 to the inch.
+python -m docshift contract.pdf --sign-with signature.png
+python -m docshift contract.pdf --sign-with signature.png \
+    --page 3 --at 72,620 --size 180x58
 ```
+
+Without `--at`, the signature goes above the bottom-left corner, where a
+signature line usually is, on whatever size paper the page happens to be.
 
 Each file written is printed on its own line, and nothing else goes to stdout.
 Exit code 0 when every file converted, 1 when any failed, 2 for a usage error.
@@ -112,7 +151,7 @@ python packaging/smoke_test.py dist/DocShift.exe
 ```
 
 The result is `dist\DocShift.exe`. The last line proves it converts a real PDF
- and a real Word document.
+and a real Word document, and signs one.
 
 ---
 
@@ -135,7 +174,7 @@ a GitHub release. Nothing is published that has not converted something first.
 
 ## The browser version
 
-[datarail.org/docshift](https://datarail.org/docshift) is this same engine
+[datarail.org/docshift](https://datarail.org/docshift) is these same engines
 compiled to WebAssembly. The page loads [Pyodide](https://pyodide.org) into a
 Web Worker and runs `docshift/core` there unchanged, alongside
 Pyodide's own builds of PyMuPDF, OpenCV and NumPy. The two pure-Python pieces
@@ -146,7 +185,7 @@ and checked against the SHA-256 that PyPI publishes for them.
 cd web
 npm install
 npm run build     # stages dist/web, the folder that gets deployed
-npm test          # converts a PDF and a Word file through it, in Node
+npm test          # converts and signs real files through it, in Node
 npm run serve     # http://localhost:8765/docshift/, with the live site's assets
 ```
 
@@ -164,12 +203,14 @@ docshift/
   __main__.py      python -m docshift: the window, or the command line
   cli.py           the command line
   core/
-    convert.py     what converts to what, and the rules both directions keep
+    convert.py     what converts to what, and the rules every job keeps
     pdf_to_docx.py PDF to DOCX; the only file that imports pdf2docx
     docx_to_pdf.py DOCX to PDF, drawn without Word
+    sign.py        putting a signature on a PDF
   gui/
     app.py         starts Qt
     window.py      the window, and the thread that keeps it responsive
+    signing.py     the signing window: the pad, the page, the placements
     style.py       the black and red theme
     docshift.ico   the icon
 packaging/
@@ -180,6 +221,7 @@ packaging/
 web/
   index.html       the page at datarail.org/docshift
   app.js           choosing a file, the progress line, the download
+  sign.js          the signing side: the pad, the page, the placements
   worker.js        the Web Worker that Python runs in
   engine.js        boots Pyodide; shared by the page and by CI's test
   docshift_web.py  the browser's side of one conversion

@@ -12,6 +12,7 @@ The only module that imports pdf2docx. What it adds around it:
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -98,7 +99,16 @@ def _load_engine() -> type[Converter]:
         import pymupdf
 
         pymupdf.set_messages(pylogging_name="pymupdf", pylogging_level=logging.INFO)
-        from pdf2docx import Converter
+        with warnings.catch_warnings():
+            # PyMuPDF 2 deprecated the `fitz` name that pdf2docx imports, and
+            # says so through the warnings machinery -- which puts it on
+            # stderr, in front of someone who cannot do anything about another
+            # library's import. Hidden here rather than globally, so a warning
+            # about DocShift's own code would still show. The Monday CI run is
+            # what watches for that name actually going away.
+            warnings.simplefilter("ignore", FutureWarning)
+            warnings.simplefilter("ignore", DeprecationWarning)
+            from pdf2docx import Converter
     except ImportError as exc:
         raise ConversionError(
             f"The conversion engine is not installed ({exc.name} is missing). "

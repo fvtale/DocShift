@@ -16,4 +16,12 @@ pdf2docx>=0.5.13,<0.6
 # The floor on python-docx is where iter_inner_content() arrives -- reading a
 # paragraph's runs and links in the order they were written needs it.
 python-docx>=1.1,<2
-PyMuPDF>=1.26.7,<2
+# PyMuPDF 2 is fine: the whole suite passes on it, and every .exe is built
+# and smoke-tested against whatever this line allows. The cap is the major
+# after it, not the current one -- MuPDF has taken things away across majors
+# before, and the `fitz` name pdf2docx still imports is deprecated under 2 and
+# will eventually go. The Monday CI run is what finds that out.
+#
+# The browser build does not read this file: Pyodide ships its own PyMuPDF
+# (1.27 today), so DocShift has to keep working on both majors, and does.
+PyMuPDF>=1.26.7,<3
